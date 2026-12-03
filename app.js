@@ -1,251 +1,260 @@
-/* Image Enhancer — runs 100% in the browser. No server, no uploads. */
-
+/* Image Enhancer v2 — runs 100% in the browser.
+   Pipeline: stepwise upscale -> edge-aware (guided-filter) split into fine detail / mid-tone / base
+   -> noise-aware detail coring + limited sharpening -> halo-free clarity -> tone + levels + S-curve
+   -> edge-protected chroma denoise + vibrance -> dither (no banding). */
 const $ = (id) => document.getElementById(id);
-const MAX_PIXELS = 7680 * 4320 * 1.01;
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const ci = (v, n) => (v < 0 ? 0 : v >= n ? n - 1 : v);
+const tick = () => new Promise((r) => setTimeout(r, 0));
+const MAXPX = 7680 * 4320 * 1.01, PREVIEW = 1100;
 
+const CTRL = [
+  ["smooth", "Smoothness", 1], ["detail", "Detail recovery", 1.5], ["clarity", "Clarity (HDR)", 1],
+  ["light", "Shadows & highlights", 1], ["contrast", "Contrast", 1], ["color", "Vibrance", 1],
+];
 const PRESETS = {
-  natural: { sharp: 0.4, hdr: 0.2, contrast: 1.03, sat: 1.05 },
-  hdr:     { sharp: 0.6, hdr: 0.7, contrast: 1.06, sat: 1.15 },
-  sharp:   { sharp: 1.2, hdr: 0.4, contrast: 1.05, sat: 1.08 },
+  natural: { smooth: .45, detail: .5, clarity: .25, light: .3, contrast: .2, color: .15 },
+  vivid:   { smooth: .5, detail: .7, clarity: .7, light: .5, contrast: .45, color: .5 },
+  crisp:   { smooth: .4, detail: 1.2, clarity: .4, light: .3, contrast: .3, color: .25 },
 };
-
-// Optional AI mode (UpscalerJS + TensorFlow.js from a CDN). Experimental.
 const AI_SCRIPTS = [
   "https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js",
   "https://cdn.jsdelivr.net/npm/upscaler@1.0.0-beta.19/dist/browser/umd/upscaler.min.js",
 ];
 
-let sourceImg = null;   // HTMLImageElement
-let sourceURL = null;
-let resultURL = null;
+let src = null, srcURL = null, resultURL = null, autoOpts = null, base = null, O = {}, run = 0, timer = 0;
 
-/* ---------- UI wiring ---------- */
-const drop = $("drop"), fileInput = $("file");
-drop.addEventListener("click", () => fileInput.click());
-drop.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") fileInput.click(); });
-["dragover", "dragenter"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("over"); }));
-["dragleave", "drop"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove("over"); }));
-drop.addEventListener("drop", (e) => { if (e.dataTransfer.files[0]) loadFile(e.dataTransfer.files[0]); });
-fileInput.addEventListener("change", () => { if (fileInput.files[0]) loadFile(fileInput.files[0]); });
-
-const sliders = { sharp: "o-sharp", hdr: "o-hdr", contrast: "o-contrast", sat: "o-sat" };
-Object.keys(sliders).forEach((k) => $(k).addEventListener("input", () => { $(sliders[k]).textContent = $(k).value; }));
-
-function applyPreset(name) {
-  const p = PRESETS[name];
-  for (const k in p) { $(k).value = p[k]; $(sliders[k]).textContent = p[k]; }
-  document.querySelectorAll(".presets button").forEach((b) => b.classList.toggle("active", b.dataset.preset === name));
-}
-document.querySelectorAll(".presets button").forEach((b) => b.addEventListener("click", () => applyPreset(b.dataset.preset)));
-applyPreset("hdr");
-
-$("slider").addEventListener("input", (e) => {
-  const v = e.target.value;
-  $("img-after").style.clipPath = `inset(0 0 0 ${v}%)`;
-  $("handle").style.left = v + "%";
+/* ---------- UI ---------- */
+CTRL.forEach(([k, label, max]) => {
+  const l = document.createElement("label");
+  l.innerHTML = `<span class="top2">${label}<output id="o-${k}"></output></span><input id="${k}" type="range" min="0" max="${max}" step="0.05">`;
+  $("sliders").appendChild(l);
+  $(k).addEventListener("input", () => { O[k] = +$(k).value; $("o-" + k).textContent = O[k].toFixed(2); markPreset(null); schedule(); });
 });
+["auto", "natural", "vivid", "crisp"].forEach((n) => {
+  const b = document.createElement("button");
+  b.type = "button"; b.dataset.p = n; b.textContent = n === "auto" ? "Auto" : n[0].toUpperCase() + n.slice(1);
+  b.onclick = () => applyPreset(n); $("presets").appendChild(b);
+});
+function markPreset(n) { document.querySelectorAll("#presets button").forEach((b) => b.classList.toggle("active", b.dataset.p === n)); }
+function applyPreset(n) {
+  O = { ...(n === "auto" ? autoOpts : PRESETS[n]) };
+  CTRL.forEach(([k]) => { $(k).value = O[k]; $("o-" + k).textContent = O[k].toFixed(2); });
+  markPreset(n); schedule();
+}
 
-$("go").addEventListener("click", enhance);
+const drop = $("drop"), fileInput = $("file");
+drop.onclick = $("change").onclick = () => fileInput.click();
+drop.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") fileInput.click(); };
+fileInput.onchange = () => { if (fileInput.files[0]) loadFile(fileInput.files[0]); fileInput.value = ""; };
+["dragenter", "dragover"].forEach((ev) => addEventListener(ev, (e) => { e.preventDefault(); document.body.classList.add("over"); }));
+["dragleave", "drop"].forEach((ev) => addEventListener(ev, (e) => { e.preventDefault(); if (ev === "drop" || !e.relatedTarget) document.body.classList.remove("over"); }));
+addEventListener("drop", (e) => { const f = e.dataTransfer.files[0]; if (f) loadFile(f); });
 
-function setStatus(t) { $("status").textContent = t; }
-const tick = () => new Promise((r) => setTimeout(r, 30));
+// Before/after divider: drag anywhere on the picture or use arrow keys on the handle.
+const cmp = $("compare");
+function setPos(p) { p = clamp(p, 0, 100); cmp.style.setProperty("--p", p + "%"); $("handle").setAttribute("aria-valuenow", Math.round(p)); }
+const move = (e) => { const r = cmp.getBoundingClientRect(); setPos(((e.clientX - r.left) / r.width) * 100); };
+cmp.addEventListener("pointerdown", (e) => { cmp.setPointerCapture(e.pointerId); move(e); cmp.onpointermove = move; });
+cmp.addEventListener("pointerup", () => (cmp.onpointermove = null));
+$("handle").addEventListener("keydown", (e) => {
+  const p = parseFloat(cmp.style.getPropertyValue("--p")) || 50;
+  if (e.key === "ArrowLeft") setPos(p - 4); if (e.key === "ArrowRight") setPos(p + 4);
+});
+setPos(50);
+
+const setStatus = (t) => ($("status").textContent = t);
 
 function loadFile(file) {
-  if (!file.type.startsWith("image/")) { setStatus("Please choose an image file."); return; }
-  if (sourceURL) URL.revokeObjectURL(sourceURL);
-  sourceURL = URL.createObjectURL(file);
-  const img = new Image();
+  if (!file.type.startsWith("image/")) { setStatus("That file isn't an image. Choose a JPG, PNG or WebP."); return; }
+  const url = URL.createObjectURL(file), img = new Image();
   img.onload = () => {
-    sourceImg = img;
-    $("info").textContent = `${file.name} — ${img.naturalWidth}×${img.naturalHeight}`;
-    $("controls").hidden = false;
-    $("result").hidden = true;
-    setStatus("");
+    if (srcURL) URL.revokeObjectURL(srcURL);
+    src = img; srcURL = url;
+    $("thumb").src = url; $("fname").textContent = file.name;
+    $("finfo").textContent = `${img.naturalWidth}×${img.naturalHeight} · ${(file.size / 1048576).toFixed(1)} MB`;
+    drop.hidden = true; $("editor").hidden = false; $("download").hidden = true; setStatus("");
+    const a = analyze(img);
+    autoOpts = a.opts;
+    $("autonote").textContent = a.note;
+    buildBase();
+    applyPreset("auto");
+    $("editor").scrollIntoView({ behavior: "smooth" });
   };
-  img.onerror = () => setStatus("Could not read that image.");
-  img.src = sourceURL;
+  img.onerror = () => { URL.revokeObjectURL(url); setStatus("Couldn't read that image. Try another file."); };
+  img.src = url;
 }
 
-/* ---------- Size planning ---------- */
+/* ---------- Auto analysis: measures noise, blur and exposure, then picks settings ---------- */
+function analyze(img) {
+  const k = Math.min(1, 1400 / Math.max(img.naturalWidth, img.naturalHeight));
+  const w = Math.max(8, Math.round(img.naturalWidth * k)), h = Math.max(8, Math.round(img.naturalHeight * k));
+  const c = document.createElement("canvas"); c.width = w; c.height = h;
+  const ctx = c.getContext("2d", { willReadFrequently: true }); ctx.drawImage(img, 0, 0, w, h);
+  const d = ctx.getImageData(0, 0, w, h).data, Y = new Float32Array(w * h);
+  let mean = 0;
+  for (let i = 0, j = 0; i < Y.length; i++, j += 4) { Y[i] = (0.2126 * d[j] + 0.7152 * d[j + 1] + 0.0722 * d[j + 2]) / 255; mean += Y[i]; }
+  mean /= Y.length;
+  let nSum = 0, lSum = 0;
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+    const i = y * w + x, n = Y[i - w], s = Y[i + w], e = Y[i + 1], ww = Y[i - 1];
+    nSum += Math.abs(Y[i - w - 1] + Y[i - w + 1] + Y[i + w - 1] + Y[i + w + 1] - 2 * (n + s + e + ww) + 4 * Y[i]);
+    lSum += Math.abs(4 * Y[i] - n - s - e - ww);
+  }
+  const cnt = (w - 2) * (h - 2), sigma = (nSum * Math.sqrt(Math.PI / 2)) / (6 * cnt), lap = lSum / cnt;
+  const opts = {
+    smooth: +clamp(0.3 + sigma * 22, 0.3, 1).toFixed(2),
+    detail: +clamp(1.5 - lap * 28, 0.55, 1.5).toFixed(2),
+    clarity: 0.45, light: mean < 0.38 ? 0.6 : mean > 0.65 ? 0.3 : 0.4, contrast: 0.35, color: 0.3,
+  };
+  const q = (v, lo, hi, a, b, c2) => (v < lo ? a : v > hi ? c2 : b);
+  const note = `Auto read this photo as ${q(lap, 0.012, 0.03, "soft / blurry", "moderately sharp", "already sharp")}, ` +
+    `${q(sigma, 0.008, 0.02, "clean", "slightly noisy", "noisy")}, ${q(mean, 0.38, 0.65, "dark", "well exposed", "bright")}.`;
+  return { opts, note };
+}
+
+/* ---------- Sizes & resizing ---------- */
 function targetSize(w, h) {
-  const mode = $("size").value;
-  const long = Math.max(w, h);
-  let scale = 1;
-  if (mode === "4k") scale = 3840 / long;
-  else if (mode === "8k") scale = 7680 / long;
-  else if (mode.endsWith("x")) scale = parseInt(mode, 10);
-  // Never shrink an already-large photo just because of the "4K" label.
-  if (mode === "4k" || mode === "8k") scale = Math.max(scale, 1);
-  let tw = Math.round(w * scale), th = Math.round(h * scale);
-  while (tw * th > MAX_PIXELS) { tw = Math.round(tw * 0.9); th = Math.round(th * 0.9); }
+  const m = $("size").value, long = Math.max(w, h);
+  let s = m === "4k" ? Math.max(3840 / long, 1) : m === "8k" ? Math.max(7680 / long, 1) : m === "1x" ? 1 : parseInt(m, 10);
+  let tw = Math.round(w * s), th = Math.round(h * s);
+  while (tw * th > MAXPX) { tw = Math.round(tw * 0.9); th = Math.round(th * 0.9); }
   return [tw, th];
 }
-
-/* ---------- Resizing: step up by <=2x for smoother results ---------- */
-function resizeSteps(src, tw, th) {
-  let cur = src;
-  let cw = src.naturalWidth || src.width;
-  let ch = src.naturalHeight || src.height;
-  while (cw < tw || ch < th) {
-    const nw = Math.min(tw, Math.round(cw * 2));
-    const nh = Math.min(th, Math.round(ch * 2));
-    const c = document.createElement("canvas");
-    c.width = nw; c.height = nh;
-    const ctx = c.getContext("2d");
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = "high";
-    ctx.drawImage(cur, 0, 0, nw, nh);
-    cur = c; cw = nw; ch = nh;
-  }
-  if (cw !== tw || ch !== th) {
-    const c = document.createElement("canvas");
-    c.width = tw; c.height = th;
-    const ctx = c.getContext("2d");
-    ctx.imageSmoothingQuality = "high";
-    ctx.drawImage(cur, 0, 0, tw, th);
-    cur = c;
-  }
+function resizeSteps(s, tw, th) {
+  let cur = s, cw = s.naturalWidth || s.width, ch = s.naturalHeight || s.height;
+  const step = (nw, nh) => {
+    const c = document.createElement("canvas"); c.width = nw; c.height = nh;
+    const x = c.getContext("2d"); x.imageSmoothingEnabled = true; x.imageSmoothingQuality = "high";
+    x.drawImage(cur, 0, 0, nw, nh); cur = c; cw = nw; ch = nh;
+  };
+  while (cw < tw || ch < th) step(Math.min(tw, Math.round(cw * 2)), Math.min(th, Math.round(ch * 2)));
+  while (cw > tw * 2) step(Math.round(cw / 2), Math.round(ch / 2));   // gentle multi-step downscale
+  if (cw !== tw || ch !== th) step(tw, th);
   return cur;
 }
 
-/* ---------- Optional AI 2x ---------- */
-function loadScript(src) {
-  return new Promise((res, rej) => {
-    const s = document.createElement("script");
-    s.src = src; s.onload = res; s.onerror = () => rej(new Error("Failed to load " + src));
-    document.head.appendChild(s);
-  });
+/* ---------- Edge-aware filtering ---------- */
+function box(s, w, h, r) {
+  const t = new Float32Array(s.length), o = new Float32Array(s.length), d = 2 * r + 1;
+  for (let y = 0; y < h; y++) {
+    const q = y * w; let m = 0;
+    for (let x = -r; x <= r; x++) m += s[q + ci(x, w)];
+    for (let x = 0; x < w; x++) { t[q + x] = m / d; m += s[q + ci(x + r + 1, w)] - s[q + ci(x - r, w)]; }
+  }
+  for (let x = 0; x < w; x++) {
+    let m = 0;
+    for (let y = -r; y <= r; y++) m += t[ci(y, h) * w + x];
+    for (let y = 0; y < h; y++) { o[y * w + x] = m / d; m += t[ci(y + r + 1, h) * w + x] - t[ci(y - r, h) * w + x]; }
+  }
+  return o;
 }
+// Guided filter (self-guided): smooths flat areas, keeps edges — the key to halo-free results.
+function guided(I, w, h, r, eps) {
+  const n = I.length, a = new Float32Array(n), b = new Float32Array(n);
+  for (let i = 0; i < n; i++) a[i] = I[i] * I[i];
+  const mI = box(I, w, h, r), mII = box(a, w, h, r);
+  for (let i = 0; i < n; i++) { const v = mII[i] - mI[i] * mI[i], k = v / (v + eps); a[i] = k; b[i] = mI[i] * (1 - k); }
+  const ma = box(a, w, h, r), mb = box(b, w, h, r);
+  for (let i = 0; i < n; i++) ma[i] = ma[i] * I[i] + mb[i];
+  return ma;
+}
+const lim = (x) => x / (1 + 3 * Math.abs(x));   // soft limiter: no harsh halos or clipped edges
+
+async function enhanceCanvas(cv, o, step, abort) {
+  const w = cv.width, h = cv.height, ctx = cv.getContext("2d", { willReadFrequently: true });
+  const im = ctx.getImageData(0, 0, w, h), px = im.data, n = w * h, L = Math.max(w, h);
+  const stage = async (t) => { if (step) step(t); await tick(); return !(abort && abort()); };
+
+  const Y = new Float32Array(n), cr = new Float32Array(n), cb = new Float32Array(n), hist = new Uint32Array(256);
+  for (let i = 0, j = 0; i < n; i++, j += 4) {
+    const r = px[j] / 255, g = px[j + 1] / 255, b = px[j + 2] / 255, y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    Y[i] = y; cr[i] = r - y; cb[i] = b - y; hist[(y * 255) | 0]++;
+  }
+  let lo = 0, hi = 255, acc = 0;                      // auto-levels: ignore the extreme 0.4 % each side
+  while (lo < 254 && (acc += hist[lo]) < n * 0.004) lo++;
+  acc = 0; while (hi > lo + 8 && (acc += hist[hi]) < n * 0.004) hi--;
+  const lv0 = (lo / 255) * 0.7, lv1 = 1 - (1 - hi / 255) * 0.7;
+
+  if (!(await stage("Cleaning noise & compression…"))) return false;
+  const rf = Math.max(2, Math.round(L * 0.0015)), rm = rf * 5;
+  const bf = guided(Y, w, h, rf, Math.pow(0.02 + 0.05 * o.smooth, 2));
+  if (!(await stage("Analysing tones…"))) return false;
+  const bm = guided(Y, w, h, rm, 0.01);
+  if (!(await stage("Smoothing colour…"))) return false;
+  const rc = Math.max(2, Math.round(L * 0.0012 * (0.6 + o.smooth * 1.4)));
+  const crB = box(cr, w, h, rc), cbB = box(cb, w, h, rc);
+
+  if (!(await stage("Rendering…"))) return false;
+  const t2 = Math.pow(0.001 + 0.016 * o.smooth, 2), gD = 1 + 1.6 * o.detail, gM = 1 + 1.2 * o.clarity;
+  for (let i = 0, j = 0; i < n; i++, j += 4) {
+    const y = Y[i], d = y - bf[i], mid = bf[i] - bm[i];
+    const dd = d * ((d * d) / (d * d + t2));          // coring: removes low-amplitude noise, keeps real edges
+    let b = clamp((bm[i] - lv0) / (lv1 - lv0), 0, 1); // levels on the base layer
+    b += o.light * (0.35 * (1 - b) * (1 - b) * Math.min(1, b * 6) - 0.6 * Math.pow(Math.max(0, b - 0.6), 2));
+    let v = clamp(b + lim(mid * gM) + lim(dd * gD), 0, 1);
+    v += o.contrast * (v * v * (3 - 2 * v) - v);      // gentle S-curve
+    const e = 1 / (1 + Math.abs(d) * 14), k = 0.85 * e; // chroma denoise, protected at edges
+    let r = cr[i] + (crB[i] - cr[i]) * k, bl = cb[i] + (cbB[i] - cb[i]) * k;
+    const vib = 1 + o.color * (1 - Math.min(1, (Math.abs(r) + Math.abs(bl)) * 2.2));
+    r *= vib; bl *= vib;
+    const R = v + r, B = v + bl, G = (v - 0.2126 * R - 0.0722 * B) / 0.7152, dith = (Math.random() - 0.5) * 0.9;
+    px[j] = R * 255 + dith; px[j + 1] = G * 255 + dith; px[j + 2] = B * 255 + dith;
+  }
+  ctx.putImageData(im, 0, 0);
+  return true;
+}
+
+/* ---------- Live preview ---------- */
+function buildBase() {
+  const k = PREVIEW / Math.max(src.naturalWidth, src.naturalHeight);
+  const pw = Math.round(src.naturalWidth * k), ph = Math.round(src.naturalHeight * k);
+  base = resizeSteps(src, pw, ph);
+  for (const id of ["cv-before", "cv-after"]) { const c = $(id); c.width = pw; c.height = ph; }
+  $("cv-before").getContext("2d").drawImage(base, 0, 0);
+  cmp.style.aspectRatio = `${pw} / ${ph}`;
+}
+function schedule() { clearTimeout(timer); timer = setTimeout(preview, 120); }
+async function preview() {
+  if (!base) return;
+  const id = ++run, c = $("cv-after");
+  $("busy").classList.add("on");
+  const ok = await (async () => { c.getContext("2d").drawImage(base, 0, 0); await tick(); return enhanceCanvas(c, O, null, () => id !== run); })();
+  if (id === run) $("busy").classList.remove("on");
+  return ok;
+}
+
+/* ---------- Optional AI 2x ---------- */
+const loadScript = (s) => new Promise((res, rej) => { const e = document.createElement("script"); e.src = s; e.onload = res; e.onerror = () => rej(new Error("load failed")); document.head.appendChild(e); });
 async function aiUpscale2x(img) {
   if (!window.Upscaler) for (const s of AI_SCRIPTS) await loadScript(s);
-  const upscaler = new window.Upscaler();
-  const out = await upscaler.upscale(img, {
-    patchSize: 64, padding: 4,
-    progress: (p) => setStatus(`AI upscaling… ${Math.round(p * 100)}%`),
-  });
-  return await new Promise((res, rej) => {
-    const i = new Image();
-    i.onload = () => res(i); i.onerror = rej; i.src = out;
-  });
+  const out = await new window.Upscaler().upscale(img, { patchSize: 64, padding: 4, progress: (p) => setStatus(`AI upscaling… ${Math.round(p * 100)}%`) });
+  return new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = out; });
 }
 
-/* ---------- Image processing ---------- */
-// Separable box blur on a single float plane (3 passes ≈ gaussian).
-function blurPlane(src, w, h, r, passes = 3) {
-  r = Math.max(1, Math.round(r));
-  let a = Float32Array.from(src), b = new Float32Array(src.length);
-  const d = 2 * r + 1;
-  for (let p = 0; p < passes; p++) {
-    for (let y = 0; y < h; y++) {                       // horizontal
-      const row = y * w;
-      let sum = 0;
-      for (let x = -r; x <= r; x++) sum += a[row + Math.min(w - 1, Math.max(0, x))];
-      for (let x = 0; x < w; x++) {
-        b[row + x] = sum / d;
-        sum += a[row + Math.min(w - 1, x + r + 1)] - a[row + Math.max(0, x - r)];
-      }
-    }
-    for (let x = 0; x < w; x++) {                       // vertical
-      let sum = 0;
-      for (let y = -r; y <= r; y++) sum += b[Math.min(h - 1, Math.max(0, y)) * w + x];
-      for (let y = 0; y < h; y++) {
-        a[y * w + x] = sum / d;
-        sum += b[Math.min(h - 1, y + r + 1) * w + x] - b[Math.max(0, y - r) * w + x];
-      }
-    }
-  }
-  return a;
-}
-
-async function enhanceCanvas(canvas, opts, scale) {
-  const w = canvas.width, h = canvas.height;
-  const ctx = canvas.getContext("2d");
-  const img = ctx.getImageData(0, 0, w, h);
-  const px = img.data, n = w * h;
-
-  setStatus("Analyzing light…"); await tick();
-  const Y = new Float32Array(n);
-  for (let i = 0, j = 0; i < n; i++, j += 4)
-    Y[i] = (0.2126 * px[j] + 0.7152 * px[j + 1] + 0.0722 * px[j + 2]) / 255;
-
-  setStatus("Sharpening detail…"); await tick();
-  const fineR = Math.max(1, scale * 0.7);
-  const fine = blurPlane(Y, w, h, fineR, 2);
-
-  setStatus("Applying HDR tone mapping…"); await tick();
-  const coarseR = Math.max(8, Math.max(w, h) * 0.012);
-  const coarse = blurPlane(Y, w, h, coarseR, 3);
-
-  setStatus("Rendering…"); await tick();
-  const { sharp, hdr, contrast, sat } = opts;
-  for (let i = 0, j = 0; i < n; i++, j += 4) {
-    const y = Y[i];
-    const base = coarse[i];
-    const toneBase = base + hdr * 0.4 * (0.5 - base);          // lift shadows, tame highlights
-    const local = (y - base) * (1 + hdr);                       // local contrast
-    const fineDetail = (y - fine[i]) * sharp;                   // sharpening
-    const delta = toneBase + local + fineDetail - y;
-
-    for (let c = 0; c < 3; c++) {
-      let v = px[j + c] / 255 + delta;
-      const lum = y + delta;
-      v = lum + (v - lum) * sat;                                // saturation around luma
-      v = 0.5 + (v - 0.5) * contrast;                           // contrast
-      px[j + c] = v * 255;                                      // clamped array rounds & clamps
-    }
-  }
-  ctx.putImageData(img, 0, 0);
-}
-
-/* ---------- Main ---------- */
-async function enhance() {
-  if (!sourceImg) return;
-  const btn = $("go");
-  btn.disabled = true;
+/* ---------- Full-size export ---------- */
+$("go").onclick = async () => {
+  if (!src) return;
+  const btn = $("go"); btn.disabled = true; $("download").hidden = true; ++run;
   try {
-    const opts = {
-      sharp: +$("sharp").value, hdr: +$("hdr").value,
-      contrast: +$("contrast").value, sat: +$("sat").value,
-    };
-    let input = sourceImg;
-    if ($("method").value === "ai") {
-      try {
-        setStatus("Loading AI model…");
-        input = await aiUpscale2x(sourceImg);
-      } catch (err) {
-        console.warn(err);
-        setStatus("AI mode unavailable (offline or blocked) — using fast method instead.");
-        await tick();
-        input = sourceImg;
-      }
+    let input = src;
+    if ($("ai").checked) {
+      try { setStatus("Loading AI model…"); input = await aiUpscale2x(src); }
+      catch (e) { console.warn(e); setStatus("AI mode unavailable (offline or blocked) — using the standard upscaler."); await tick(); }
     }
-    const [tw, th] = targetSize(sourceImg.naturalWidth, sourceImg.naturalHeight);
+    const [tw, th] = targetSize(src.naturalWidth, src.naturalHeight);
     setStatus(`Resizing to ${tw}×${th}…`); await tick();
-    const canvas = resizeSteps(input, tw, th);
-    const scale = tw / sourceImg.naturalWidth;
-
-    await enhanceCanvas(canvas, opts, scale);
-
+    const cv = resizeSteps(input, tw, th);
+    await enhanceCanvas(cv, O, setStatus);
     const type = $("format").value;
-    const blob = await new Promise((res) => canvas.toBlob(res, type, 0.95));
-    if (!blob) throw new Error("Browser could not export an image this large. Try a smaller output size.");
+    setStatus("Encoding…"); await tick();
+    const blob = await new Promise((r) => cv.toBlob(r, type, 0.95));
+    if (!blob) throw new Error("Your browser couldn't export an image this large. Try a smaller output size.");
     if (resultURL) URL.revokeObjectURL(resultURL);
     resultURL = URL.createObjectURL(blob);
-
-    $("img-before").src = sourceURL;
-    $("img-after").src = resultURL;
-    $("slider").value = 50; $("slider").dispatchEvent(new Event("input"));
-    const ext = type === "image/png" ? "png" : "jpg";
-    $("download").href = resultURL;
-    $("download").download = `enhanced_${tw}x${th}.${ext}`;
-    $("out-info").textContent = `${tw}×${th}, ${(blob.size / 1048576).toFixed(1)} MB`;
-    $("result").hidden = false;
-    $("result").scrollIntoView({ behavior: "smooth" });
-    setStatus("Done.");
-  } catch (err) {
-    console.error(err);
-    setStatus("Error: " + err.message);
-  } finally {
-    btn.disabled = false;
-  }
-}
+    const a = $("download"); a.href = resultURL; a.download = `enhanced_${tw}x${th}.${type === "image/png" ? "png" : "jpg"}`;
+    a.hidden = false;
+    setStatus(`Done — ${tw}×${th}, ${(blob.size / 1048576).toFixed(1)} MB.`);
+  } catch (err) { console.error(err); setStatus("Error: " + err.message); }
+  finally { btn.disabled = false; }
+};
