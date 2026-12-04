@@ -20,6 +20,12 @@
     return { aw, ah, fw, fh, aiLong, finalLong, resizedAfter: 4 * aiLong !== finalLong };
   }
 
+  /** How many model calls runTiled will make for a W x H image with tile size T. */
+  function countTiles(W, H, T) {
+    const core = T - 2 * Math.min(16, Math.floor(T / 4));
+    return Math.ceil(W / core) * Math.ceil(H / core);
+  }
+
   /** Seam-free tiled inference.
    *  src: RGBA Uint8ClampedArray (W x H). Every model call gets a fixed TxT patch that contains
    *  `pad` px of real context around the part we keep, and only the centre is copied out.
@@ -89,6 +95,6 @@
     }
   }
 
-  const api = { plan, runTiled, blend, addGrain };
+  const api = { plan, countTiles, runTiled, blend, addGrain };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.Core = api;
 })(typeof window !== "undefined" ? window : globalThis);

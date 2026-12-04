@@ -2,87 +2,141 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>AI Image Enhancer</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b0d12">
+  <title>Enhance - AI Photo Upscaler</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <header>
-    <h1>AI Image Enhancer</h1>
-    <p class="muted">Real-ESRGAN AI upscaling to 4K, right in your browser. Photos never leave your device.</p>
-    <p class="muted" id="device">Checking your device...</p>
-  </header>
+  <div class="app">
+    <header class="top">
+      <div class="brand">
+        <span class="logo" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z"/></svg>
+        </span>
+        <div>
+          <h1>Enhance</h1>
+          <p>AI photo upscaler. Runs on your device, nothing is uploaded.</p>
+        </div>
+      </div>
+      <span class="chip" id="chip" title="Graphics acceleration"><i></i><span id="chip-text">Checking device...</span></span>
+    </header>
 
-  <main>
-    <div id="banner" class="banner" hidden></div>
+    <div id="banner" class="banner" role="alert" hidden></div>
 
-    <section id="drop" class="drop" tabindex="0">
-      <input id="file" type="file" accept="image/*" hidden>
-      <p><strong>Tap to choose a photo</strong> or drag &amp; drop it here</p>
-      <p class="muted" id="info">JPG, PNG, WebP</p>
-    </section>
-
-    <section id="controls" class="panel" hidden>
-      <label>AI model
-        <select id="model"></select>
-      </label>
-      <label>Output size
-        <select id="size">
-          <option value="4k" selected>4K (3840 px long edge)</option>
-          <option value="2k">2K (1920 px long edge, faster)</option>
-          <option value="max">Maximum this device allows</option>
-        </select>
-      </label>
-      <label>Look
-        <select id="look">
-          <option value="natural" selected>Natural - realistic (recommended)</option>
-          <option value="detail">Maximum detail</option>
-          <option value="custom">Custom</option>
-        </select>
-      </label>
-      <label>AI strength <output id="o-strength"></output>
-        <input id="strength" type="range" min="0.3" max="1" step="0.05" value="0.9">
-        <span class="muted">Lower = softer and more natural. 1.0 = maximum AI detail.</span>
-      </label>
-      <label>Fine grain <output id="o-grain"></output>
-        <input id="grain" type="range" min="0" max="1" step="0.05" value="0.15">
-        <span class="muted">Removes the waxy look when you zoom in.</span>
-      </label>
-      <label>Save as
-        <select id="fmt">
-          <option value="image/jpeg" selected>JPEG (95%)</option>
-          <option value="image/png">PNG (lossless, large)</option>
-        </select>
-      </label>
-      <details>
-        <summary class="muted">Advanced</summary>
-        <label>Load a model file from your device (if the download is blocked)
-          <input id="modelfile" type="file" accept=".onnx">
+    <main>
+      <!-- 1. choose a photo -->
+      <section id="step-pick" class="card">
+        <label for="file" class="drop" id="drop">
+          <span class="drop-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="1.6"/><path d="M21 15l-5-5L5 21"/></svg>
+          </span>
+          <strong>Choose a photo</strong>
+          <span class="muted">or drop it here &middot; JPG, PNG, WebP</span>
         </label>
-      </details>
+        <input id="file" type="file" accept="image/*" hidden>
+      </section>
 
-      <button id="go" class="primary">Enhance</button>
-      <button id="cancel" hidden>Cancel</button>
-      <progress id="bar" max="1" value="0" hidden></progress>
-      <p id="status" class="muted" role="status"></p>
-    </section>
+      <!-- 2. settings -->
+      <section id="step-edit" class="card" hidden>
+        <div class="photo">
+          <img id="thumb" alt="Your photo">
+          <div class="meta">
+            <b id="fname">photo.jpg</b>
+            <span id="fmeta" class="muted"></span>
+            <button id="change" class="link" type="button">Change photo</button>
+          </div>
+        </div>
 
-    <section id="result" class="panel" hidden>
-      <div class="compare">
-        <img id="img-before" alt="Original">
-        <img id="img-after" alt="Enhanced">
-        <div class="handle" id="handle"></div>
-      </div>
-      <input id="slider" type="range" min="0" max="100" value="50" aria-label="Before / after">
-      <p class="muted">Original &lt; drag &gt; Enhanced</p>
-      <p id="out-info" class="muted"></p>
-      <ul id="notes" class="muted"></ul>
-      <div class="row">
-        <a id="download" class="primary btn">Download</a>
-        <a id="full" class="btn" target="_blank" rel="noopener">View full size</a>
-      </div>
-    </section>
-  </main>
+        <div class="field">
+          <span class="lab">Quality</span>
+          <div class="seg" id="seg-quality" role="radiogroup" aria-label="Quality">
+            <button type="button" role="radio" data-v="fast" class="on" aria-checked="true">Fast<small>recommended</small></button>
+            <button type="button" role="radio" data-v="best" aria-checked="false">Best<small>much slower</small></button>
+          </div>
+        </div>
+
+        <div class="field">
+          <span class="lab">Output size</span>
+          <div class="seg" id="seg-size" role="radiogroup" aria-label="Output size">
+            <button type="button" role="radio" data-v="2k" aria-checked="false">2K<small>1920 px</small></button>
+            <button type="button" role="radio" data-v="4k" class="on" aria-checked="true">4K<small>3840 px</small></button>
+            <button type="button" role="radio" data-v="max" aria-checked="false">Max<small>device limit</small></button>
+          </div>
+        </div>
+
+        <div class="field">
+          <span class="lab">Look</span>
+          <div class="seg" id="seg-look" role="radiogroup" aria-label="Look">
+            <button type="button" role="radio" data-v="natural" class="on" aria-checked="true">Natural<small>realistic</small></button>
+            <button type="button" role="radio" data-v="detail" aria-checked="false">Detail<small>crisper</small></button>
+          </div>
+        </div>
+
+        <details class="adv">
+          <summary>Advanced</summary>
+          <label class="slider">AI strength <output id="o-strength"></output>
+            <input id="strength" type="range" min="0.3" max="1" step="0.05" value="0.9">
+            <small>Lower is softer and more natural.</small>
+          </label>
+          <label class="slider">Fine grain <output id="o-grain"></output>
+            <input id="grain" type="range" min="0" max="1" step="0.05" value="0.15">
+            <small>Hides the waxy AI look when zoomed in.</small>
+          </label>
+          <label class="slider">Save as
+            <select id="fmt">
+              <option value="image/jpeg" selected>JPEG (95%)</option>
+              <option value="image/png">PNG (lossless, large)</option>
+            </select>
+          </label>
+          <label class="slider">Own model file (.onnx), if the download is blocked
+            <input id="modelfile" type="file" accept=".onnx">
+          </label>
+        </details>
+      </section>
+
+      <!-- 3. progress -->
+      <section id="step-run" class="card" hidden aria-live="polite">
+        <div class="run-head">
+          <div class="spinner" aria-hidden="true"></div>
+          <div>
+            <b id="run-title">Working...</b>
+            <span class="muted" id="run-sub"></span>
+          </div>
+        </div>
+        <div class="bar"><i id="bar"></i></div>
+        <div class="run-foot">
+          <span class="muted" id="run-eta"></span>
+          <button id="cancel" class="link" type="button">Cancel</button>
+        </div>
+      </section>
+
+      <!-- 4. result -->
+      <section id="result" class="card" hidden>
+        <div class="compare" id="compare">
+          <img id="img-before" alt="Original" draggable="false">
+          <img id="img-after" alt="Enhanced" draggable="false">
+          <span class="tag tl">Before</span><span class="tag tr">After</span>
+          <div class="handle" id="handle"><span class="grip" aria-hidden="true"></span></div>
+        </div>
+        <p class="muted center" id="out-info"></p>
+        <ul id="notes" class="notes"></ul>
+        <div class="actions">
+          <a id="download" class="btn primary">Download</a>
+          <button id="share" class="btn" type="button" hidden>Share</button>
+          <a id="full" class="btn" target="_blank" rel="noopener">Full size</a>
+        </div>
+        <div class="actions two">
+          <button id="again" class="btn ghost" type="button">Adjust and redo</button>
+          <button id="another" class="btn ghost" type="button">New photo</button>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div class="actionbar" id="actionbar" hidden>
+    <button id="go" class="btn primary big" type="button">Enhance photo</button>
+  </div>
 
   <script src="core.js"></script>
   <script src="app.js"></script>
