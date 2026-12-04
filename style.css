@@ -1,48 +1,52 @@
-:root{--bg:#18191b;--panel:#212326;--line:#33363a;--text:#ecebe7;--muted:#9a9fa6;--accent:#8fb4ff;--ink:#0b1426}
-*{box-sizing:border-box}
-[hidden]{display:none!important}
-body{margin:0;background:var(--bg);color:var(--text);font:16px/1.5 "Avenir Next","Segoe UI",system-ui,sans-serif;-webkit-text-size-adjust:100%}
-.top,main{max-width:1180px;margin:0 auto;padding:16px}
-h1{margin:6px 0 2px;font-size:1.7rem;letter-spacing:-.02em}
-.top p{margin:0;color:var(--muted);max-width:60ch}
-.drop{display:grid;gap:4px;justify-items:center;text-align:center;padding:48px 16px;border:2px dashed var(--line);border-radius:16px;background:var(--panel);cursor:pointer}
-.drop span{color:var(--muted);font-size:.9rem}
-.drop:focus,body.over .drop{border-color:var(--accent);outline:none}
-body.over{outline:3px solid var(--accent);outline-offset:-6px}
-.editor{display:grid;gap:16px}
-.viewer,.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px}
-.panel{display:grid;gap:16px;align-content:start}
-.file{display:flex;align-items:center;gap:12px;margin-bottom:12px}
-.file img{width:52px;height:52px;object-fit:cover;border-radius:8px;border:1px solid var(--line)}
-.meta{display:grid;min-width:0;flex:1}
-.meta strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.meta span,.hint,.status,.auto,small{color:var(--muted);font-size:.85rem}
-.compare{position:relative;overflow:hidden;border-radius:10px;background:#000;touch-action:pan-y;cursor:ew-resize;user-select:none;-webkit-user-select:none;max-height:75vh;margin:0 auto}
-.compare canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
-#cv-after{clip-path:inset(0 0 0 var(--p,50%))}
-.tag{position:absolute;top:10px;padding:3px 10px;border-radius:99px;background:rgba(0,0,0,.6);color:#fff;font-size:.78rem;pointer-events:none}
-.tag.l{left:10px}.tag.r{right:10px;background:var(--accent);color:var(--ink);font-weight:600}
-.handle{position:absolute;top:0;bottom:0;left:var(--p,50%);width:2px;margin-left:-1px;background:#fff;box-shadow:0 0 0 1px rgba(0,0,0,.35)}
-.handle i{position:absolute;top:50%;left:50%;width:36px;height:36px;margin:-18px;border-radius:50%;background:#fff;box-shadow:0 2px 8px rgba(0,0,0,.5)}
-.handle i::before{content:"‹ ›";position:absolute;inset:0;display:grid;place-items:center;color:#222;font-weight:700;letter-spacing:2px}
-.handle:focus-visible{outline:3px solid var(--accent)}
-.busy{position:absolute;bottom:10px;left:50%;transform:translateX(-50%);padding:3px 12px;border-radius:99px;background:rgba(0,0,0,.65);font-size:.8rem;opacity:0;transition:opacity .15s;pointer-events:none}
-.busy.on{opacity:1}
-.hint{margin:10px 2px 0}
-.presets{display:flex;gap:8px;flex-wrap:wrap}
-.auto{margin:-8px 0 0}
-.sliders{display:grid;gap:14px}
-.sliders label{display:grid;gap:2px}
-.sliders .top2{display:flex;justify-content:space-between;font-size:.95rem}
-.sliders output{color:var(--muted);font-variant-numeric:tabular-nums}
-.row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-label{display:grid;gap:6px;font-size:.92rem}
-.check{display:flex;gap:8px;align-items:center}
-input[type=range]{width:100%;accent-color:var(--accent);height:28px}
-select,button,.btn{font:inherit;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 14px;cursor:pointer;min-height:44px}
-button:hover{border-color:#555a60}
-.presets button.active{border-color:var(--accent);color:var(--accent)}
-.primary{background:var(--accent);color:var(--ink);border-color:var(--accent);font-weight:600;text-align:center;text-decoration:none;display:block}
-button:disabled{opacity:.55;cursor:progress}
-:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-@media(min-width:900px){.editor{grid-template-columns:minmax(0,1fr) 340px;align-items:start}.viewer{position:sticky;top:12px}}
+:root {
+  --bg: #0f1115; --panel: #181b22; --text: #e8eaee; --muted: #8b92a0;
+  --accent: #6aa6ff; --border: #2a2f3a; --warn: #f0b429;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--bg); color: var(--text);
+  font: 16px/1.5 system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+}
+header, main { max-width: 860px; margin: 0 auto; padding: 16px; }
+h1 { margin: 8px 0 0; font-size: 1.6rem; }
+.muted { color: var(--muted); font-size: .9rem; margin: 4px 0; }
+.banner {
+  background: #2b2412; border: 1px solid var(--warn); color: #ffe7a6;
+  border-radius: 10px; padding: 12px; margin-bottom: 12px; white-space: pre-wrap;
+}
+.drop {
+  border: 2px dashed var(--border); border-radius: 14px; padding: 32px 16px;
+  text-align: center; cursor: pointer; background: var(--panel);
+}
+.drop.over, .drop:focus { border-color: var(--accent); outline: none; }
+.panel {
+  background: var(--panel); border: 1px solid var(--border);
+  border-radius: 14px; padding: 16px; margin-top: 16px; display: grid; gap: 14px;
+}
+label { display: grid; gap: 6px; font-size: .95rem; }
+label output { float: right; color: var(--muted); }
+label.check { display: flex; gap: 8px; align-items: center; }
+select, input[type=range] { width: 100%; }
+select {
+  background: var(--bg); color: var(--text); border: 1px solid var(--border);
+  border-radius: 8px; padding: 10px;
+}
+button, .btn {
+  background: var(--bg); color: var(--text); border: 1px solid var(--border);
+  border-radius: 10px; padding: 12px 16px; font-size: 1rem; cursor: pointer;
+  text-align: center; text-decoration: none; display: inline-block;
+}
+button.primary, .primary {
+  background: var(--accent); color: #07101f; border-color: var(--accent); font-weight: 600;
+}
+button:disabled { opacity: .5; cursor: wait; }
+progress { width: 100%; height: 10px; }
+.row { display: flex; gap: 10px; flex-wrap: wrap; }
+ul { margin: 0; padding-left: 18px; }
+
+.compare { position: relative; overflow: hidden; border-radius: 10px; background: #000; line-height: 0; }
+.compare img { width: 100%; height: auto; display: block; }
+.compare #img-after { position: absolute; inset: 0; clip-path: inset(0 0 0 50%); }
+.handle { position: absolute; top: 0; bottom: 0; left: 50%; width: 2px; background: #fff; pointer-events: none; }
+details { margin: 0; }
+details label { margin-top: 8px; }

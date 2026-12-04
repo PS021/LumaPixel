@@ -1,68 +1,90 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Image Enhancer</title>
-<link rel="stylesheet" href="style.css">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI Image Enhancer</title>
+  <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header class="top">
-  <h1>Image Enhancer</h1>
-  <p>Cleaner, sharper, smoother photos. Everything runs in your browser — nothing is uploaded.</p>
-</header>
-<main>
-  <input id="file" type="file" accept="image/*" hidden>
-  <section id="drop" class="drop" tabindex="0">
-    <strong>Choose a photo</strong>
-    <span>or drop it anywhere on this page · JPG, PNG, WebP</span>
-  </section>
+  <header>
+    <h1>AI Image Enhancer</h1>
+    <p class="muted">Real-ESRGAN AI upscaling to 4K, right in your browser. Photos never leave your device.</p>
+    <p class="muted" id="device">Checking your device...</p>
+  </header>
 
-  <div id="editor" class="editor" hidden>
-    <section class="viewer">
-      <div class="file">
-        <img id="thumb" alt="">
-        <div class="meta"><strong id="fname"></strong><span id="finfo"></span></div>
-        <button id="change" type="button">Change photo</button>
-      </div>
-      <div class="compare" id="compare">
-        <canvas id="cv-before"></canvas>
-        <canvas id="cv-after"></canvas>
-        <span class="tag l">Original</span><span class="tag r">Enhanced</span>
-        <div class="handle" id="handle" role="slider" tabindex="0" aria-label="Before and after" aria-valuemin="0" aria-valuemax="100"><i></i></div>
-        <div class="busy" id="busy">Updating preview…</div>
-      </div>
-      <p class="hint">Drag the divider to compare. This preview is scaled down; the export uses the full output size.</p>
+  <main>
+    <div id="banner" class="banner" hidden></div>
+
+    <section id="drop" class="drop" tabindex="0">
+      <input id="file" type="file" accept="image/*" hidden>
+      <p><strong>Tap to choose a photo</strong> or drag &amp; drop it here</p>
+      <p class="muted" id="info">JPG, PNG, WebP</p>
     </section>
 
-    <section class="panel">
-      <div class="presets" id="presets"></div>
-      <p class="auto" id="autonote"></p>
-      <div id="sliders" class="sliders"></div>
+    <section id="controls" class="panel" hidden>
+      <label>AI model
+        <select id="model"></select>
+      </label>
+      <label>Output size
+        <select id="size">
+          <option value="4k" selected>4K (3840 px long edge)</option>
+          <option value="2k">2K (1920 px long edge, faster)</option>
+          <option value="max">Maximum this device allows</option>
+        </select>
+      </label>
+      <label>Look
+        <select id="look">
+          <option value="natural" selected>Natural - realistic (recommended)</option>
+          <option value="detail">Maximum detail</option>
+          <option value="custom">Custom</option>
+        </select>
+      </label>
+      <label>AI strength <output id="o-strength"></output>
+        <input id="strength" type="range" min="0.3" max="1" step="0.05" value="0.9">
+        <span class="muted">Lower = softer and more natural. 1.0 = maximum AI detail.</span>
+      </label>
+      <label>Fine grain <output id="o-grain"></output>
+        <input id="grain" type="range" min="0" max="1" step="0.05" value="0.15">
+        <span class="muted">Removes the waxy look when you zoom in.</span>
+      </label>
+      <label>Save as
+        <select id="fmt">
+          <option value="image/jpeg" selected>JPEG (95%)</option>
+          <option value="image/png">PNG (lossless, large)</option>
+        </select>
+      </label>
+      <details>
+        <summary class="muted">Advanced</summary>
+        <label>Load a model file from your device (if the download is blocked)
+          <input id="modelfile" type="file" accept=".onnx">
+        </label>
+      </details>
+
+      <button id="go" class="primary">Enhance</button>
+      <button id="cancel" hidden>Cancel</button>
+      <progress id="bar" max="1" value="0" hidden></progress>
+      <p id="status" class="muted" role="status"></p>
+    </section>
+
+    <section id="result" class="panel" hidden>
+      <div class="compare">
+        <img id="img-before" alt="Original">
+        <img id="img-after" alt="Enhanced">
+        <div class="handle" id="handle"></div>
+      </div>
+      <input id="slider" type="range" min="0" max="100" value="50" aria-label="Before / after">
+      <p class="muted">Original &lt; drag &gt; Enhanced</p>
+      <p id="out-info" class="muted"></p>
+      <ul id="notes" class="muted"></ul>
       <div class="row">
-        <label>Output size
-          <select id="size">
-            <option value="2x" selected>2× (recommended)</option>
-            <option value="4k">4K (3840 px long edge)</option>
-            <option value="4x">4×</option>
-            <option value="8k">8K (desktop only)</option>
-            <option value="1x">Original size</option>
-          </select>
-        </label>
-        <label>Format
-          <select id="format">
-            <option value="image/jpeg" selected>JPEG 95%</option>
-            <option value="image/png">PNG (lossless)</option>
-          </select>
-        </label>
+        <a id="download" class="primary btn">Download</a>
+        <a id="full" class="btn" target="_blank" rel="noopener">View full size</a>
       </div>
-      <label class="check"><input id="ai" type="checkbox"> AI 2× pre-upscale <small>(experimental, needs internet, slower)</small></label>
-      <button id="go" class="primary" type="button">Enhance &amp; export</button>
-      <p id="status" class="status" role="status"></p>
-      <a id="download" class="primary btn" hidden>Download enhanced image</a>
     </section>
-  </div>
-</main>
-<script src="app.js"></script>
+  </main>
+
+  <script src="core.js"></script>
+  <script src="app.js"></script>
 </body>
 </html>
